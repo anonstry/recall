@@ -733,12 +733,12 @@ fn open_code_store(workspace: &Workspace, hidden_models: HiddenModels) -> recall
              CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
              INSERT INTO session VALUES ('ses_one', 'Fix nginx', '/home/x/work/harbor', 1700000000000);
              INSERT INTO session VALUES ('ses_two', 'Other', '/home/x/work/other', 1700000100000);
-             INSERT INTO session VALUES ('ses_deepseek_assistant', 'a', '/home/x/work/a', 1700000200000);
-             INSERT INTO session VALUES ('ses_deepseek_user', 'b', '/home/x/work/b', 1700000300000);
+             INSERT INTO session VALUES ('ses_quietmodel_assistant', 'a', '/home/x/work/a', 1700000200000);
+             INSERT INTO session VALUES ('ses_quietmodel_user', 'b', '/home/x/work/b', 1700000300000);
              INSERT INTO session VALUES ('ses_openrouter', 'c', '/home/x/work/c', 1700000400000);
              INSERT INTO session VALUES ('ses_mixed', 'd', '/home/x/work/d', 1700000500000);
              INSERT INTO session VALUES ('ses_summary_only', 'e', '/home/x/work/e', 1700000600000);
-             INSERT INTO session VALUES ('ses_venice', 'f', '/home/x/work/f', 1700000700000);",
+             INSERT INTO session VALUES ('ses_othermodel', 'f', '/home/x/work/f', 1700000700000);",
         )
         .unwrap();
     let say_with = |part: &str, message: &str, session: &str, message_data: Value, at: i64, data: Value| {
@@ -756,25 +756,25 @@ fn open_code_store(workspace: &Workspace, hidden_models: HiddenModels) -> recall
     say("p4", "m3", "ses_two", "user", 1_700_000_101_000, json!({"type": "text", "text": "nginx elsewhere"}));
     // Sessions of hidden models, and one that only mentions the name.
     let assistant = |provider: &str, model: &str| json!({"role": "assistant", "providerID": provider, "modelID": model});
-    say_with("h1", "h1m", "ses_deepseek_assistant", assistant("deepseek", "deepseek-chat"), 1_700_000_201_000, text("nginx by chat"));
-    say_with("h2", "h2m", "ses_deepseek_user", json!({"role": "user", "model": {"providerID": "deepseek", "modelID": "deepseek-reasoner"}}), 1_700_000_301_000, text("nginx by user"));
-    say_with("h3", "h3m", "ses_openrouter", assistant("openrouter", "DeepSeek/DeepSeek-R1"), 1_700_000_401_000, text("nginx by router"));
+    say_with("h1", "h1m", "ses_quietmodel_assistant", assistant("quietmodel", "quietmodel-chat"), 1_700_000_201_000, text("nginx by chat"));
+    say_with("h2", "h2m", "ses_quietmodel_user", json!({"role": "user", "model": {"providerID": "quietmodel", "modelID": "quietmodel-reasoner"}}), 1_700_000_301_000, text("nginx by user"));
+    say_with("h3", "h3m", "ses_openrouter", assistant("openrouter", "QuietModel/QuietModel-R1"), 1_700_000_401_000, text("nginx by router"));
     say_with("h4", "h4m", "ses_mixed", assistant("anthropic", "claude-opus"), 1_700_000_501_000, text("nginx by claude"));
-    say_with("h5", "h5m", "ses_mixed", assistant("deepseek", "deepseek-chat"), 1_700_000_502_000, text("nginx by deepseek"));
+    say_with("h5", "h5m", "ses_mixed", assistant("quietmodel", "quietmodel-chat"), 1_700_000_502_000, text("nginx by quietmodel"));
     say_with(
         "h6",
         "h6m",
         "ses_summary_only",
-        json!({"role": "assistant", "providerID": "anthropic", "modelID": "claude-opus", "summary": {"title": "talk about deepseek"}}),
+        json!({"role": "assistant", "providerID": "anthropic", "modelID": "claude-opus", "summary": {"title": "talk about quietmodel"}}),
         1_700_000_601_000,
         text("nginx summary"),
     );
-    // Venice is hidden whole, its own models included.
-    say_with("h7", "h7m", "ses_venice", assistant("venice", "venice-uncensored"), 1_700_000_701_000, text("nginx by venice"));
+    // Othermodel is hidden whole, its own models included.
+    say_with("h7", "h7m", "ses_othermodel", assistant("othermodel", "othermodel-large"), 1_700_000_701_000, text("nginx by othermodel"));
     open_code
 }
 
-const HIDDEN_SESSIONS: [&str; 5] = ["ses_deepseek_assistant", "ses_deepseek_user", "ses_mixed", "ses_openrouter", "ses_venice"];
+const HIDDEN_SESSIONS: [&str; 5] = ["ses_quietmodel_assistant", "ses_quietmodel_user", "ses_mixed", "ses_openrouter", "ses_othermodel"];
 const VISIBLE_SESSIONS: [&str; 3] = ["ses_one", "ses_summary_only", "ses_two"];
 
 fn found_ids(open_code: &dyn Source) -> Vec<String> {
@@ -786,7 +786,7 @@ fn found_ids(open_code: &dyn Source) -> Vec<String> {
 #[test]
 fn an_open_code_session_opens_by_its_id() {
     let workspace = Workspace::new();
-    let open_code = open_code_store(&workspace, HiddenModels::default());
+    let open_code = open_code_store(&workspace, HiddenModels::named(&["quietmodel", "othermodel"]));
 
     let session = open_code.by_id("ses_one").unwrap().expect("the session");
     assert_eq!((session.project.as_str(), session.resume.as_str()), ("harbor", "opencode -s ses_one"));
@@ -803,7 +803,7 @@ fn an_open_code_session_opens_by_its_id() {
 #[test]
 fn an_open_code_search_lists_the_id_that_opens_the_session() {
     let workspace = Workspace::new();
-    let open_code = open_code_store(&workspace, HiddenModels::default());
+    let open_code = open_code_store(&workspace, HiddenModels::named(&["quietmodel", "othermodel"]));
     let found = search(&open_code, "nginx", None);
     for session in &found {
         assert!(open_code.by_id(&session.id).unwrap().is_some());
@@ -813,7 +813,7 @@ fn an_open_code_search_lists_the_id_that_opens_the_session() {
 #[test]
 fn an_open_code_search_leaves_out_sessions_of_hidden_models() {
     let workspace = Workspace::new();
-    let open_code = open_code_store(&workspace, HiddenModels::default());
+    let open_code = open_code_store(&workspace, HiddenModels::named(&["quietmodel", "othermodel"]));
     assert_eq!(found_ids(&open_code), VISIBLE_SESSIONS);
 }
 
@@ -829,7 +829,7 @@ fn an_open_code_search_with_no_hidden_names_lists_every_session() {
 #[test]
 fn an_open_code_count_follows_the_hidden_models() {
     let workspace = Workspace::new();
-    assert_eq!(open_code_store(&workspace, HiddenModels::default()).count().unwrap(), VISIBLE_SESSIONS.len());
+    assert_eq!(open_code_store(&workspace, HiddenModels::named(&["quietmodel", "othermodel"])).count().unwrap(), VISIBLE_SESSIONS.len());
     let showing = recall::sources::opencode::OpenCode::new(workspace.home(), HiddenModels::none());
     assert_eq!(showing.count().unwrap(), VISIBLE_SESSIONS.len() + HIDDEN_SESSIONS.len());
 }
@@ -837,7 +837,7 @@ fn an_open_code_count_follows_the_hidden_models() {
 #[test]
 fn an_open_code_session_of_a_hidden_model_opens_only_with_the_flag() {
     let workspace = Workspace::new();
-    let hiding = open_code_store(&workspace, HiddenModels::default());
+    let hiding = open_code_store(&workspace, HiddenModels::named(&["quietmodel", "othermodel"]));
     let showing = recall::sources::opencode::OpenCode::new(workspace.home(), HiddenModels::none());
     for id in HIDDEN_SESSIONS {
         let error = hiding.by_id(id).unwrap_err();

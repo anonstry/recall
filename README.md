@@ -50,9 +50,10 @@ option.
 ## Good to know
 
 - A search reads OpenCode only when `--from opencode` names it.
-- The OpenCode and OpenBot sessions of DeepSeek and Venice models are hidden,
-  unless the run has `--include-hidden-models`. The list is in
-  `src/hidden_models.rs`.
+- You can hide the OpenCode and OpenBot sessions of some models: write one name
+  per line in `~/.config/recall/hidden-models`. A name hides every session
+  where a provider id or a model id contains it. Only `--include-hidden-models`
+  shows them again.
 - Gemini CLI and Grok Bot keep only a part of a conversation on disk. What each
   source covers: [references/sources.md](references/sources.md).
 - Everything is read locally and read-only. recall sends nothing anywhere, and

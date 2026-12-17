@@ -44,7 +44,7 @@ impl Store {
     }
 
     fn openbot(&self) -> OpenBot {
-        self.openbot_hiding(HiddenModels::default())
+        self.openbot_hiding(HiddenModels::named(&["quietmodel", "othermodel"]))
     }
 
     fn openbot_hiding(&self, hidden_models: HiddenModels) -> OpenBot {
@@ -185,7 +185,7 @@ fn session_opens_a_thread_or_a_channel_by_id() {
 #[test]
 fn a_missing_database_is_no_history() {
     let root = tempfile::tempdir().unwrap();
-    let source = OpenBot { database: root.path().join("openbot.db"), hidden_models: HiddenModels::default() };
+    let source = OpenBot { database: root.path().join("openbot.db"), hidden_models: HiddenModels::named(&["quietmodel", "othermodel"]) };
     assert_eq!(source.count().unwrap(), 0);
     assert!(search(&source, "x").is_empty());
     assert!(source.by_id("x").unwrap().is_none());
@@ -197,17 +197,17 @@ fn a_missing_database_is_no_history() {
 /// Gives the ids of the hidden ones, then of the visible ones, both sorted.
 fn store_with_hidden_models() -> (Store, Vec<String>, Vec<String>) {
     let store = Store::new();
-    store.said(1, "user", None, json!({"text": "nginx e deepseek, só o nome"}));
-    let by_settings = store.agent_with_a_thread("by-settings", "openrouter/DeepSeek-R1");
+    store.said(1, "user", None, json!({"text": "nginx e quietmodel, só o nome"}));
+    let by_settings = store.agent_with_a_thread("by-settings", "openrouter/QuietModel-R1");
     let by_session = store.agent_with_a_thread("by-session", "claude-opus");
     let by_usage = store.agent_with_a_thread("by-usage", "claude-opus");
     let by_sender = store.agent_with_a_thread("by-sender", "claude-opus");
     let plain = store.agent_with_a_thread("plain", "claude-opus");
     let connection = store.connection();
-    connection.execute("INSERT INTO projection_provider_sessions VALUES ('s1', ?, 'opencode', 'deepseek/deepseek-chat')", [&by_session]).unwrap();
+    connection.execute("INSERT INTO projection_provider_sessions VALUES ('s1', ?, 'opencode', 'quietmodel/quietmodel-chat')", [&by_session]).unwrap();
     connection.execute("INSERT INTO projection_provider_sessions VALUES ('s2', ?, 'claude', 'claude-opus')", [&by_session]).unwrap();
     connection.execute("INSERT INTO projection_provider_sessions VALUES ('s3', ?, 'claude', NULL)", [&plain]).unwrap();
-    connection.execute("INSERT INTO agent_usage_records VALUES ('by-usage', 'r1', 'gone', 'venice', 'any')", []).unwrap();
+    connection.execute("INSERT INTO agent_usage_records VALUES ('by-usage', 'r1', 'gone', 'othermodel', 'any')", []).unwrap();
     store.said_in(&by_sender, 2, json!({"text": "recado", "senderAgentId": "by-settings"}));
     store.channel("channel-hidden", json!({"name": "Grupo"}));
     store.in_channel_by("channel-hidden", 1, "member", "owner", "nginx no grupo", false);

@@ -21,7 +21,17 @@ fn main() {
         Err(message) => refuse_the_command_line(&message),
     };
     let cache_directory = cache::default_directory();
-    let hidden_models = if arguments.include_hidden_models { HiddenModels::none() } else { HiddenModels::default() };
+    let hidden_models = if arguments.include_hidden_models {
+        HiddenModels::none()
+    } else {
+        match HiddenModels::from_file(&HiddenModels::file_of(&cache::home_directory())) {
+            Ok(hidden_models) => hidden_models,
+            Err(error) => {
+                eprintln!("{error}");
+                exit(1);
+            }
+        }
+    };
     let sources = registry(&cache::home_directory(), &cache_directory, hidden_models);
     let code = match run(arguments, &sources, &cache_directory) {
         Ok(()) => 0,

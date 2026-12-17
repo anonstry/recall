@@ -29,7 +29,7 @@ has no transcript file, so read it with a query, `--turns` or `--dump`).
 `cursor` and `gemini` are skipped.
 
 The OpenCode source leaves out, inside its SQL, every session that has a message
-of a hidden model (today `deepseek` and `venice`, in a provider id or a model id, any case)
+of a hidden model (a name of `~/.config/recall/hidden-models`, in a provider id or a model id, any case)
 unless the run has `--include-hidden-models`. `--session` of such
 a session stops with a `HiddenModel` line. The OpenBot source does the same by agent: see "OpenBot".
 

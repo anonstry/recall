@@ -40,9 +40,9 @@ options:
                         after each matching turn (default 1)
   --turns A-B           with --session, print these turns whole (or one: A)
   --include-hidden-models
-                        also list the sessions of hidden models (deepseek,
-                        venice); pass it only when the user asks for them
-                        by name
+                        also list the sessions of the models named in
+                        ~/.config/recall/hidden-models; pass it only when
+                        the user asks for them by name
 ";
 
 #[derive(Debug, Clone, PartialEq)]

@@ -159,32 +159,45 @@ fn hidden_models_stay_hidden_unless_the_whole_flag_is_given() {
             "CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT, directory TEXT, time_created INTEGER);
              CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT);
              CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
-             INSERT INTO session VALUES ('ses_deepseek', 'a', '/home/x/work/a', 1700000000000);
+             INSERT INTO session VALUES ('ses_quietmodel', 'a', '/home/x/work/a', 1700000000000);
              INSERT INTO session VALUES ('ses_plain', 'b', '/home/x/work/b', 1700000100000);
-             INSERT INTO message VALUES ('m1', 'ses_deepseek', '{\"role\":\"assistant\",\"providerID\":\"deepseek\",\"modelID\":\"deepseek-chat\"}');
+             INSERT INTO message VALUES ('m1', 'ses_quietmodel', '{\"role\":\"assistant\",\"providerID\":\"quietmodel\",\"modelID\":\"quietmodel-chat\"}');
              INSERT INTO message VALUES ('m2', 'ses_plain', '{\"role\":\"user\"}');
-             INSERT INTO part VALUES ('p1', 'm1', 'ses_deepseek', 1700000001000, '{\"type\":\"text\",\"text\":\"nginx one\"}');
+             INSERT INTO part VALUES ('p1', 'm1', 'ses_quietmodel', 1700000001000, '{\"type\":\"text\",\"text\":\"nginx one\"}');
              INSERT INTO part VALUES ('p2', 'm2', 'ses_plain', 1700000101000, '{\"type\":\"text\",\"text\":\"nginx two\"}');",
         )
         .unwrap();
     drop(connection);
+    let hidden_models_file = recall::hidden_models::HiddenModels::file_of(workspace.home());
+    fs::create_dir_all(hidden_models_file.parent().unwrap()).unwrap();
+    fs::write(&hidden_models_file, "# hidden by default\nquietmodel\nothermodel\n").unwrap();
 
     let without_from = text(&recall(&workspace, &["nginx"]).stdout);
-    assert!(!without_from.contains("ses_plain") && !without_from.contains("ses_deepseek"), "{without_from}");
+    assert!(!without_from.contains("ses_plain") && !without_from.contains("ses_quietmodel"), "{without_from}");
 
     let hidden = recall(&workspace, &["nginx", "--from", "opencode"]);
     let shown = text(&hidden.stdout);
-    assert!(shown.contains("ses_plain") && !shown.contains("ses_deepseek"), "{shown}");
+    assert!(shown.contains("ses_plain") && !shown.contains("ses_quietmodel"), "{shown}");
 
     let with_flag = text(&recall(&workspace, &["nginx", "--from", "opencode", "--include-hidden-models"]).stdout);
-    assert!(with_flag.contains("ses_plain") && with_flag.contains("ses_deepseek"), "{with_flag}");
+    assert!(with_flag.contains("ses_plain") && with_flag.contains("ses_quietmodel"), "{with_flag}");
 
-    for arguments in [["--session", "ses_deepseek"].as_slice(), &["--session", "ses_deepseek", "--dump"], &["--session", "ses_deepseek", "--turns", "1"], &["--session", "ses_deepseek", "nginx"]] {
+    for arguments in [["--session", "ses_quietmodel"].as_slice(), &["--session", "ses_quietmodel", "--dump"], &["--session", "ses_quietmodel", "--turns", "1"], &["--session", "ses_quietmodel", "nginx"]] {
         let stopped = recall(&workspace, arguments);
         assert_eq!(stopped.status.code(), Some(1), "{arguments:?}");
-        assert!(text(&stopped.stderr).starts_with("HiddenModel: session ses_deepseek belongs to a hidden model (deepseek, venice)"), "{}", text(&stopped.stderr));
+        assert!(text(&stopped.stderr).starts_with("HiddenModel: session ses_quietmodel belongs to a hidden model (quietmodel, othermodel)"), "{}", text(&stopped.stderr));
     }
-    assert!(recall(&workspace, &["--session", "ses_deepseek", "--include-hidden-models"]).status.success());
+    assert!(recall(&workspace, &["--session", "ses_quietmodel", "--include-hidden-models"]).status.success());
+
+    fs::remove_file(&hidden_models_file).unwrap();
+    let no_file = text(&recall(&workspace, &["nginx", "--from", "opencode"]).stdout);
+    assert!(no_file.contains("ses_plain") && no_file.contains("ses_quietmodel"), "{no_file}");
+
+    fs::create_dir(&hidden_models_file).unwrap();
+    let unreadable = recall(&workspace, &["nginx", "--from", "opencode"]);
+    assert_eq!(unreadable.status.code(), Some(1));
+    assert!(text(&unreadable.stderr).starts_with("HiddenModelsFile: cannot read "), "{}", text(&unreadable.stderr));
+    assert!(text(&unreadable.stdout).is_empty());
 
     let abbreviated = recall(&workspace, &["nginx", "--include-hidden"]);
     assert_eq!(abbreviated.status.code(), Some(2));

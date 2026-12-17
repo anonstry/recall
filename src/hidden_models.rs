@@ -1,22 +1,49 @@
-//! Models whose sessions recall hides unless the user asks for them by name
-//!. The list is the code's: a name here hides every session
-//! where a provider id or a model id contains it, in any case.
+//! Models whose sessions recall hides unless the user asks for them by name.
+//! The names live in a file of the user's, never in this code: one name per
+//! line, `#` for a comment. A name hides every session where a provider id or a
+//! model id contains it, in any case.
+
+use std::path::{Path, PathBuf};
 
 use crate::failure::SourceError;
 
-/// The names recall hides by default. A name matches inside a provider id or a model id.
-pub const HIDDEN_MODEL_NAMES: [&str; 2] = ["deepseek", "venice"];
-
-/// The names one run hides. Hiding the list is the default: only `--include-hidden-models` shows them.
-#[derive(Debug, Clone, PartialEq)]
+/// The names one run hides. Only `--include-hidden-models` shows them.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct HiddenModels {
     names: Vec<String>,
 }
 
 impl HiddenModels {
-    /// Hides nothing: the run where the user passed `--include-hidden-models`.
+    /// Hides nothing: the run with `--include-hidden-models`, or a user with no file.
     pub fn none() -> HiddenModels {
-        HiddenModels { names: Vec::new() }
+        HiddenModels::default()
+    }
+
+    /// Hides these names.
+    pub fn named(names: &[&str]) -> HiddenModels {
+        HiddenModels { names: names.iter().map(|name| name.to_lowercase()).collect() }
+    }
+
+    /// `$XDG_CONFIG_HOME/recall/hidden-models`, or `~/.config/recall/hidden-models`.
+    pub fn file_of(home: &Path) -> PathBuf {
+        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
+        config.join("recall").join("hidden-models")
+    }
+
+    /// The names of the file. No file hides nothing; a file that cannot be read is an error,
+    /// so that a broken file never shows what it was meant to hide.
+    pub fn from_file(path: &Path) -> Result<HiddenModels, SourceError> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Ok(HiddenModels::listed_in(&text)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(HiddenModels::none()),
+            Err(error) => Err(SourceError::new("HiddenModelsFile", format!("cannot read {}: {error}", path.display()))),
+        }
+    }
+
+    /// One name per line; blank lines and `#` comments are skipped.
+    pub fn listed_in(text: &str) -> HiddenModels {
+        let names: Vec<&str> = text.lines().map(|line| line.split('#').next().unwrap_or("").trim()).filter(|name| !name.is_empty()).collect();
+        HiddenModels::named(&names)
     }
 
     /// The names to hide, lowercase, for a query to compare against.
@@ -45,16 +72,9 @@ impl HiddenModels {
         )
     }
 
-    /// The names joined for a message: `deepseek`, or `a, b`.
+    /// The names joined for a message: `a`, or `a, b`.
     pub fn listed(&self) -> String {
         self.names.join(", ")
-    }
-}
-
-impl Default for HiddenModels {
-    /// Secure by default: a caller that does not choose hides the list.
-    fn default() -> HiddenModels {
-        HiddenModels { names: HIDDEN_MODEL_NAMES.iter().map(|name| name.to_lowercase()).collect() }
     }
 }
 
@@ -63,15 +83,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_default_hides_deepseek_and_venice_and_none_hides_nothing() {
-        assert_eq!(HiddenModels::default().names(), ["deepseek", "venice"]);
-        assert!(!HiddenModels::none().hides_anything());
+    fn the_file_gives_one_name_per_line_without_comments() {
+        let hidden = HiddenModels::listed_in("# models I hide\nModel-A\n\n  model-b  # its provider too\n");
+        assert_eq!(hidden.names(), ["model-a", "model-b"]);
+        assert!(!HiddenModels::listed_in("# nothing\n\n").hides_anything());
+    }
+
+    #[test]
+    fn no_file_hides_nothing_and_an_unreadable_one_is_an_error() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("hidden-models");
+        assert!(!HiddenModels::from_file(&path).unwrap().hides_anything());
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(HiddenModels::from_file(&path).unwrap_err().kind, "HiddenModelsFile");
     }
 
     #[test]
     fn a_name_hides_inside_an_id_in_any_case() {
-        assert!(HiddenModels::default().hides("openrouter/DeepSeek-R1"));
-        assert!(!HiddenModels::default().hides("claude-opus"));
-        assert!(!HiddenModels::none().hides("deepseek-chat"));
+        let hidden = HiddenModels::named(&["model-a"]);
+        assert!(hidden.hides("router/MODEL-A-large"));
+        assert!(!hidden.hides("model-b"));
+        assert!(!HiddenModels::none().hides("model-a"));
     }
 }

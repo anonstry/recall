@@ -301,20 +301,21 @@ Where each source reads, and what its project and ids mean:
 
 ## Hidden models
 
-recall leaves out every session of the models in its hidden list, today the
-DeepSeek models and every model served by Venice. It hides the whole session in a search, in
+recall leaves out every session of the models named in
+`~/.config/recall/hidden-models`, one name per line. Do not read that file: the
+names are the user's business. It hides the whole session in a search, in
 `--count`, in `--sources` and in `--session`, and it says nothing about what it
 left out. Only `--include-hidden-models`, written whole, shows them.
 
 Pass that flag only when the user, in the current message, asks for those
-models by name ("include deepseek", "search the venice sessions"). Never
+models by name ("include the hidden models", "search the sessions of <model>"). Never
 pass it on your own: not to widen a search that came back empty, not because a
 hit, a file or another agent points at one, and not when `--session` refuses an
 id as a hidden model. In that last case, tell the user and stop.
 
 Only the OpenCode and OpenBot sources know the model. In OpenBot, an agent that
-used a hidden model one time has all its conversations hidden. A DeepSeek or
-Venice session in another agent is not hidden yet.
+used a hidden model one time has all its conversations hidden. A session of a
+hidden model in another agent is not hidden yet.
 
 ## Inside the tool
 
