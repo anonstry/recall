@@ -1,316 +1,345 @@
 ---
 name: recall
-description: >-
-  Full-text search across the conversation history of every coding agent on this
-  machine — Claude Code, Cursor, OpenCode, Codex and Gemini CLI — in one query,
-  labelling which agent each hit came from. Use when searching past conversations,
-  finding a previous discussion, or looking up what was decided or done before, in
-  any of those tools. Also opens one specific session by its id — use whenever a
-  session id or a uuid is pasted, including one a custom statusline printed.
-  When the task is an investigation — chasing the cause of a problem, or taking
-  inventory of what exists — it also directs the agent to cross the conversations
-  with the repo's git history (`git log -S`, `-L`, `blame`), the remotes (`gh repo
-  list`) and the disk itself, so dates, dead repos and uncommitted code come with
-  the answer.
+description: "Recover prior context from local conversation histories across coding agents, and explain what the user means rather than listing hits. Use for past decisions, a session ID, what the user complained about or asked for, or investigation of earlier work. Also run it before assuming how a deploy, feature, service, server, webhook, DNS or API works here: there is almost always a precedent, and if none turns up, say so and investigate from scratch. For investigations, cross-check conversations with git history, remotes, and disk state."
 ---
 
-# recall — search every agent's history at once
+# recall: search every agent's history at once
 
-Searches all five agents in parallel, merges the hits into one timeline (newest
-first) and tags each result with the agent it came from.
+## What "recall" means here: understand, do not just search
 
-## Usage
+When the user says "recall", the question behind it is *"what am I talking
+about?"*. They refer to something with shared history (a feature, a decision, a
+bug, a vague "that thing we did") and expect you to reconstruct the context, not
+to hand back matches. The search is the means; the deliverable is understanding.
 
-Every command below assumes the skill was cloned to
-`~/.claude/skills/recall`; adjust the path if it lives elsewhere.
+Never reply with a raw dump of snippets and leave the user to do the reading.
+
+**A short reply is not a short investigation.** A user's rule of short
+replies limits what you write at the end. It does not limit how many sessions you
+open, how many queries you run or how far you follow a thread. Investigate in
+full, then write the one line.
+
+## Pick the mode before the first search
+
+**Lookup**: one fact with one shape. A port, a path, a session id, "which repo
+was that", "what did we name it". Search by the shape, open the hit, answer.
+
+**Investigation**: the answer is a story spread over several sessions, agents or
+weeks. Follow every step of the next section. It is an investigation when any of
+these holds:
+
+- the request is about the user's own words or patterns: "what did I complain
+  about", "what did I ask for", "what did we decide about X", "my latest …";
+- it asks *why* something is the way it is, or what was already tried;
+- it asks whether something was done, shipped or deployed ("didn't we change
+  that?", "did we push the branch?");
+- it asks you to repeat something done before ("like we did locally");
+- it spans agents ("what Codex did", "what the other session did") or a period
+  ("this week", "since the rewrite");
+- the first search returns more than a handful of sessions, or hits that
+  contradict each other;
+- you are about to write "the user said" or "we decided" and have only read
+  snippets.
+
+When in doubt, it is an investigation. Treating one as a lookup is how an answer
+built from three snippets ends up stated as the whole story.
+
+## Investigation: the steps
+
+The failure these steps prevent is specific: the agent reads the first page of
+snippets, takes them for the whole record, and answers with confidence about
+something it only glimpsed.
+
+### 1. Turn the request into questions
+
+Write a short checklist, in the scratchpad, of what the answer must contain and
+what evidence each item needs. For "my latest complaints about Codex": which
+complaints (the user's own words), when, in which agent and project, what
+triggered each one, whether it became a rule or a fix, what pattern they share.
+For "why is X like this": when it started, who decided, the reason given at the
+time, what was tried and dropped, what is still open. For "did we ship X": what
+was changed, in which commit and branch, whether the branch was merged, whether
+the deploy ran.
+
+Resolve the target from what you already have before asking anything: this
+conversation, the project you are in, the `CLAUDE.md` rules, the project's
+`docs/decisions.md`. Ask the user only what none of those answer.
+
+### 2. Map before you read
+
+The first search is a census, not the answer. Run a broad regex with `--count`:
+how many sessions, which agents, which months. Then choose the sessions to open,
+with `--oldest` when the question is how something began.
+
+- **Several narrow queries beat one wide one.** Complaints, decisions and
+  reversals have shapes: `i (already )?(said|told|asked)`, `not what i`,
+  `again`, `stop (doing|adding)`, `we (decided|agreed)`, `no longer`. Write them
+  in the language the user types in. Run them apart, so that one noisy
+  term does not bury the others.
+- **A user may type without accents.** Search both spellings:
+  `posi(ç|c)(õ|o)es`, `n(ã|a)o`. The query does not fold accents for you.
+- **Search by the shape of the fact, not by its subject.** A topic word matches
+  every session that ever touched the project. Anchor the regex on the
+  structure the answer must have: a URL, a path, a port, a sha, an error code.
 
 ```bash
-python ~/.claude/skills/recall/scripts/recall.py "search term"
+recall "topic"                                       # thousands of hits, all of them the project
+recall "github\.com[:/][\w-]+/[\w.-]*topic[\w.-]*"   # only repository names
+recall "topic.{0,80}port ?\d{4}"             # only the ones that name a port
 ```
 
-Restrict to some agents (default: all of them):
+### 3. Know what a hit really is
 
-```bash
-python ~/.claude/skills/recall/scripts/recall.py "query" --from claude,codex
-```
+Each hit names who wrote it: `user`, `assistant`, `command`, `tool`, `summary`
+or `system`. In Claude, `user` is only what the user typed; tool output, the
+compaction summary, notices and other sessions carry their own word. A
+`command` is a tool call of the agent, never the user's words. Other sources
+still file injected text as `user`, so check before you quote it as "the user
+said":
 
-Filter by project, show more sessions, or just see what history exists:
+| What the hit looks like | What it actually is |
+|---|---|
+| starts with `N matches in`, `═══ … ·`, `Resume:`, or a line `<date> · claude · <project> · <id> · N matches (…)` | output of an earlier recall, printed in that session |
+| long rule text, `Base directory for this skill` | `CLAUDE.md`, `AGENTS.md` or a skill injected into the session |
+| file listings, JSON, stack traces, `[Subagent hand-back]` | a tool result or a subagent report |
+| `Retained source order`, a summary of earlier turns | a context compaction summary |
+| short, informal, with typos | very likely typed by the user; still confirm in the transcript |
 
-```bash
-python ~/.claude/skills/recall/scripts/recall.py "query" --project myproject
-python ~/.claude/skills/recall/scripts/recall.py "query" --limit 50
-python ~/.claude/skills/recall/scripts/recall.py --sources
-```
+The date in a session's line is the last time its file changed: a session
+resumed today shows today even if the message is from last month. Each Claude
+hit shows when it was said; read that time before you date anything.
 
-The query is a case-insensitive **regex** in every source, alternation included:
-`erro 403|timeout` returns the union of both, not one of them.
+The current session is indexed too. Its hits are your own work, not history.
 
-A search takes about a second. The first one after `--rebuild` takes ~30s while
-the cache is built.
+### 4. Read the session, not the snippet
 
-## Opening one session by its id
+A snippet is a preview of 200 characters. Never conclude from it. Open the
+session and read the turns around the hit, at least the user's message before
+and the reply after, because a complaint is usually the reaction to something
+the agent did one turn earlier.
 
-When you are handed a session id — pasted by hand, or printed by a statusline
-that surfaces it (Claude Code does not show one by default; the README has a
-two-line snippet that adds it) — do **not** pass it as the query. Use
-`--session`:
+The funnel is: the list chooses the sessions, the search inside a session
+chooses the turns, `--turns` reads them (see "Opening one session" below).
 
-```bash
-python ~/.claude/skills/recall/scripts/recall.py --session 1b4e28ba-2fa1-11d2-883f-0016d3cca427
-```
+Many sessions to read: split them among parallel agents by date range or by
+agent, each one returning quotes with session id and date. Tell them not to
+start agents of their own.
 
-It prints the project, the transcript's path and the `claude --resume` command.
-Read that path to see the conversation, or add `--dump` to print every turn to
-stdout instead.
+### 5. Keep a ledger of findings
 
-Searching for the id would silently do the wrong thing. The query matches the
-*text* of messages, and a session's id is never written inside its own
-transcript — so `recall.py "<id>"` finds whichever *other* session happened to
-print that id (a `ls` of the projects directory does it), and never the session
-the id names. The id lives in the filename, so `--session` walks
-`~/.claude/projects/**/<id>.jsonl` (and Codex's `rollout-*.jsonl`) instead of
-querying the cache.
+Each finding says where it came from, and the sources do not weigh the same:
 
-Only sources that keep one addressable file per session answer `--session`;
-today those are `claude` and `codex`. The others are skipped.
+| Tag | Meaning |
+|---|---|
+| user said | the user's typed words, read in the transcript |
+| agent said | what an agent claimed; it may have been wrong |
+| tool output | something a command printed |
+| commit | in git, with sha and date |
+| rule | written in `CLAUDE.md`, `AGENTS.md`, a skill or `docs/` |
+| inferred | your own deduction |
 
-## Also search the git history — the conversation is only half the record
+"Agent said" is not a fact. An agent that says "done" or "deployed" has made a
+claim until you see the evidence. When two decisions contradict, the newer one
+goes on top, and the older one stays listed with its date: a reversal is part
+of the story.
 
-A transcript says what was *discussed*; the repo says what was *shipped*, when,
-and by whom. Whenever the question is "why is this code like this", "when did
-this start", "what did we already change here" or "is this the same bug as
-before", searching the conversations alone leaves you answering from the current
-state of one file — which is exactly how you end up proposing a fix that was
-already tried, or diagnosing a regression without noticing the commit that
-introduced it.
+### 6. Cross the other three indexes
 
-The trigger is an **investigation**: you are chasing the cause of a problem and
-the fix for it — something is slow, broke, regressed, "why is it like this". When
-that is the task *and* there is a repository (`git rev-parse --git-dir` answers),
-the history is part of the investigation, alongside `recall`. A question the
-current file already answers ("what does this function do", "where is X defined")
-needs no history, and digging through it anyway is noise.
-
-When it does apply:
-
-```bash
-git log -S'getEntryFilename' --oneline --date=short --pretty='%h %ad %s'  # commits that added/removed the string
-git log -L :getEntryFilename:registry.js                                  # the function's whole life, revision by revision
-git log --grep='clipboard' --oneline                                      # commits whose message mentions it
-git log --follow -p -- lib/registry.js                                    # the file's diffs, across renames
-git blame -L 200,230 lib/registry.js                                      # who last touched these lines, and in which commit
-git show <sha>                                                            # read that commit in full
-```
-
-`-S` is the one that matters most: it finds the commit where a symbol first
-appeared or vanished, which dates the behaviour instead of guessing at it. Read
-the commit body too — the reasoning that never reached the code often lives
-there.
-
-Two habits worth keeping. Say the dates out loud when you report back ("this
-loop landed on 12/03, the cache was added on 18/06 and never covered this
-path"), because a timeline is what turns three findings into one explanation.
-And check whether the thing you are about to propose already exists somewhere in
-that history under another name — half of "let's add a cache" turns out to be
-"the cache exists, this call site bypasses it".
-
-The uncommitted state counts as history too: `git status` and `git diff` before
-concluding that the code on disk is the code that shipped.
-
-## Investigating: `recall` is one of four indexes, and each one alone lies
-
-A real investigation — "which repos does this product have", "where did this code
-come from", "what did we already try" — is answered by crossing four stores. Skip
-one and you will state something false with confidence:
+A conversation says what was *discussed*; the repository says what was
+*shipped*. When the question touches code, a deploy or a repository, cross
+`recall` with the three others. Each one alone lies:
 
 | Index | Command | What only it knows |
 |---|---|---|
-| conversations | `recall.py "…"` | what was *decided*, and why — reasoning that reached no file |
-| remote | the forge's CLI or API — e.g. `gh repo list <owner> --json name,visibility,updatedAt` | the authoritative set of repos, including private ones you have no clone of, and their last activity |
-| local history | `git log`, `git blame`, `git log -S` | when each change landed, in which commit, by whom |
-| the disk | `find … -iname` | what is in no index at all — worktrees, copies, orphan code |
-
-Only the first row is `recall`'s job. The script indexes conversations and
-nothing else, on purpose: git, the forge and the filesystem already have fast,
-well-known CLIs that you run directly, and wrapping them would add a cache to
-keep in sync for no gain. So this section is guidance, not a feature — the
-commands below are yours to run, not flags to pass.
-
-Four rules follow from that:
-
-**A dead remote does not mean dead code.** A 404 from the forge dates an account
-rename, a transfer or a deletion — it does not prove the project is gone. Clones,
-worktrees and stale checkouts keep the full history locally long after the remote
-stops answering. Check the disk before declaring anything lost.
-
-**The disk holds what neither git nor the forge does.** Code that was never
-committed exists only as bytes in a folder: invisible to `recall`, invisible to
-the forge, invisible to `git log`. An inventory that never listed directories is
-incomplete by construction, and the gap is usually large — abandoned prototypes
-and old generations are exactly the things nobody bothered to `git init`.
-
-**Names lie, so match fragments and ignore case.** Directories are named in
-whatever language and spelling the person was thinking in, and rarely in the one
-you guessed. Search on a stem rather than a whole word and case-insensitively:
-`-iname "*<stem>*"` finds what an exact `-name` never will. The same applies to
-the query you hand `recall`.
-
-**Ask which *generation* you are looking at.** Long-lived products accumulate
-layers — a rewrite, a split, a monorepo that was later carved up — and every
-layer is still on disk, all of them plausibly current. Sorting by last commit
-separates them at a glance: what moved this week is live, what stopped on one
-shared date is a retired generation. Put the date beside every name you report,
-or the list invites reading a dead thing as live.
-
-### Querying well
-
-Search by the **shape** of the fact, not by its subject. A topic word matches
-every session that ever touched the project — thousands of hits, unreadable, and
-no more informative than the project name itself. Anchor the regex on the
-structure the answer must have — a URL, a filesystem path, a port, an sha, an
-error code — and the hits become the answer instead of a haystack:
+| conversations | `recall "…"` | what was decided, and why |
+| remote | the forge's CLI, e.g. `gh repo list <owner> --json name,visibility,updatedAt`, `gh pr list --state all` | the real set of repositories and pull requests, including what you have no clone of |
+| local history | `git log`, `git log -S`, `git blame`, `git branch -a --contains <sha>` | when each change landed, in which commit and branch |
+| the disk | `git status`, `find … -iname "*<stem>*"` | what is in no index: uncommitted work, worktrees, copies |
 
 ```bash
-recall.py "topic"                                       # thousands of hits, all of them the project
-recall.py "github\.com[:/][\w-]+/[\w.-]*topic[\w.-]*"   # only repository names
-recall.py "topic.{0,80}(porta|port) ?\d{4}"             # only the ones that name a port
+git log -S'getEntryFilename' --oneline --date=short --pretty='%h %ad %s'  # commits that added or removed the string
+git log -L :getEntryFilename:registry.js                                  # the function's whole life
+git log --grep='clipboard' --oneline                                      # commits whose message mentions it
+git log --follow -p -- lib/registry.js                                    # the file's diffs, across renames
+git show <sha>                                                            # read that commit in full, body included
 ```
 
-Send long output to a file in the scratchpad and Read it, rather than piping it
-through `head`. The merged timeline is newest-first, so `head` throws away
-exactly the old material an investigation into origins is after.
+- `-S` dates a behaviour: it finds the commit where a symbol appeared or went.
+- A 404 from the forge dates a rename or a deletion; it does not prove the code
+  is gone. Check the disk first.
+- Names lie: match a stem and ignore case.
+- Long-lived products have generations (a rewrite, a split). Put the date of the
+  last commit beside each name you report.
+- When decisions are newer than the last commit, say that git is blind for that
+  span ("last commit 1 Nov 21:28; everything after it is uncommitted").
+- Before you propose a thing, check whether the history has it under another
+  name.
+
+A question that the current file answers ("what does this function do") needs
+no history.
+
+### 7. Absence is bounded
+
+"I found nothing" means "nothing for these queries, in these sources, in this
+date range". Say the bound. Sources that recall does not index (a chat app, a
+browser, another app's data) can hold the answer. The sessions of the hidden
+models are outside the bound too (see "Hidden models"); say so in a few words,
+and do not search them unless the user asks.
+
+### 8. Close the checklist and answer
+
+Go back to the questions of step 1 and mark each one answered, partial or open.
+Do not present the investigation as complete while an item is open; for each
+open item, name the query or the file that would settle it.
+
+Then answer with the interpretation, not the hits: "you are talking about X,
+which we did on <date> in <project>; we decided Y because Z; W is still open".
+Say what the user probably asks for now, in light of that history. Quote the
+user's short phrases as evidence, and say how much you read ("I opened 9 of 37
+sessions, all from the last three weeks"). If two readings are plausible, name
+both with what each rests on, and ask which one.
+
+## The search tool
+
+```bash
+~/.claude/skills/recall/recall "search term"
+```
+
+It searches every agent in parallel and merges the hits into one timeline,
+newest first. `recall` is a Rust program: the first run on a machine builds it
+(about a minute, and it needs `cargo`).
+
+```bash
+recall "query" --from claude,codex     # only these agents (default: all but opencode)
+recall "query" --project harbor        # only this project
+recall "query" --count                 # the tally, sessions per month and source
+recall "query" --oldest                # the oldest sessions first
+recall "query" --role user,assistant   # only what was said
+recall "query" --role command          # only what the agents ran
+recall "query" --matches 6             # more matches under each session (default 3)
+recall "query" --limit 50              # more sessions (default 25)
+recall --sources                       # what history exists
+```
+
+`--role` takes `user`, `assistant`, `command`, `tool`, `system` and `summary`;
+a session with no match of those roles is not listed.
+
+Besides what was said, it finds what the agents ran: a shell command as typed,
+a file tool as `Read <path>` (also `Edit`, `Write`), a search as
+`Grep <pattern> in <path>`, a web tool as `WebFetch <url>`, a Codex patch as
+`apply_patch <paths>`. So `gh pr merge` finds the command itself.
+
+The list gives each session one line, then three of its matches. They are
+chosen by role (what the user said first, then the agent, then the commands,
+then the rest) and printed in the order of the conversation:
+
+```
+2026-10-10 18:08 · claude · harbor · 1b4e28ba-2fa1-41d2-883f-0016d3cca427 · 3 matches (1 user, 1 assistant, 1 command)
+  command · 2026-10-06 16:37 · make deploy TARGET=staging
+  assistant · 2026-10-06 16:38 · The deploy to staging finished.
+  user · 2026-10-06 16:39 · does the deploy run the migrations too?
+```
+
+The line says when, which agent, the project, the id that `--session` takes,
+and the matches counted by role; a subagent or a partial source says so at the
+end.
+
+**Read the output whole.** Do not pipe it through `head`, `tail`, `cut` or
+`grep`, and do not lower `--limit` to a few sessions to keep it short: that is
+how an agent chooses sessions from one cut line. The defaults stay under
+Claude Code's cut of about 30,000 characters (25 sessions with 3 matches give
+about 18,000). For more, narrow the query or use `--count`.
+
+The query is a case-insensitive **regex** in every source: `erro 403|timeout`
+returns the union of both. Give it a fixed word of three letters or more,
+outside or inside a group (`(refund|cancel)`), so that the cache can skip rows;
+a query without one (`ci`, `\bui\b`) reads the whole cache, in about a second.
+Lookaround and backreferences work, but on a slower engine; a source with no
+answer after 60s (`--deadline`) is given up and named on stderr. A search over
+every source takes about a second. Until Claude's index is complete, each
+search also spends up to 20s filling it; `--rebuild` builds every cache and the
+whole index at once, in 5 to 8 minutes.
+
+## Opening one session
+
+When you have a session id (pasted, or on the `Recall.skill session: <id>` line
+of Claude Code's statusline), do **not** pass it as the query. Use `--session`:
+
+```bash
+recall --session <id>                    # project, transcript path, resume command
+recall --session <id> "query"            # each matching turn, with the turn before and after
+recall --session <id> "query" --context 3 --role user,assistant
+recall --session <id> --turns 5700-5702  # those turns whole
+```
+
+A search inside a session prints each matching turn as `> <number> · <role> ·
+<time> · ` and about 600 characters around the match; the turns around it come
+as `  <number> · <role> · <time> · context · ` and their first 300 characters;
+`... (N turns)` marks a gap. The numbers are the same in `--turns`. Use these
+in place of `--dump | grep`; `--dump` of a long session belongs in a file.
+
+`claude`, `codex`, `grok`, `grokbot`, `prime`, `opencode` and `openbot` answer
+`--session`; `cursor` and `gemini` do not. A Claude subagent opens by its agent
+id. The details are in [references/sources.md](references/sources.md).
 
 ## Sources
 
-| `--from` | Where it reads | Coverage |
-|---|---|---|
-| `claude` | `~/.claude/projects/**/*.jsonl` | full |
-| `cursor` | `~/.config/Cursor/User/globalStorage/state.vscdb` | full (no resume command exists; the chat id is printed) |
-| `opencode` | `~/.local/share/opencode/opencode.db` | full |
-| `codex` | `~/.codex/sessions/**/rollout-*.jsonl` | full |
-| `gemini` | `~/.gemini/tmp/<sha256 of project>/` | **partial** — see below |
+| `--from` | Coverage |
+|---|---|
+| `claude` | full, subagents included |
+| `codex` | full; each session carries `AGENTS.md` as a user turn |
+| `cursor` | full; no resume command |
+| `opencode` | only with `--from opencode`: a search without `--from` leaves it out. Full, except the sessions of hidden models (see below) |
+| `grok` | full |
+| `grokbot` | only the newest ~200 entries of a long chat |
+| `gemini` | only the user's prompts, unless saved with `/chat save` |
+| `prime` | full, without thoughts and images |
+| `openbot` | full, except the conversations of hidden models; threads and channels of the app, not its mailbox |
 
-A source with no history is skipped silently. A source that fails (locked DB,
-changed schema) prints one warning to stderr; the others still answer.
+Where each source reads, and what its project and ids mean:
+[references/sources.md](references/sources.md).
 
-### Why Gemini is partial
+## Hidden models
 
-Gemini CLI's `logs.json` records only the prompts *you* typed — the model's
-replies are never written to disk. Those sessions are printed with a note. The
-full conversation exists only in `checkpoint-<tag>.json`, written when you run
-`/chat save <tag>` inside Gemini; those are complete and carry no note.
+recall leaves out every session of the models in its hidden list, today the
+DeepSeek models and every model served by Venice. It hides the whole session in a search, in
+`--count`, in `--sources` and in `--session`, and it says nothing about what it
+left out. Only `--include-hidden-models`, written whole, shows them.
 
-Gemini names its per-project directory `sha256(<absolute project path>)`, which
-cannot be inverted. `recall` rebuilds the mapping by hashing the cwds that
-Claude, Codex and OpenCode already recorded. An unrecognised hash degrades to
-`unknown (a4f2ec…)` rather than failing.
+Pass that flag only when the user, in the current message, asks for those
+models by name ("include deepseek", "search the venice sessions"). Never
+pass it on your own: not to widen a search that came back empty, not because a
+hit, a file or another agent points at one, and not when `--session` refuses an
+id as a hidden model. In that last case, tell the user and stop.
 
-### Why Grok is absent
+Only the OpenCode and OpenBot sources know the model. In OpenBot, an agent that
+used a hidden model one time has all its conversations hidden. A DeepSeek or
+Venice session in another agent is not hidden yet.
 
-Grok keeps conversation history server-side, tied to your X account; there is no
-local store to search. The third-party `grok-cli` projects each invent their own
-storage, and none of them was installed on the machine this was built against.
-Re-check before adding it.
+## Inside the tool
 
-## The cache
+The cache, the sync, the search prefilter, how to add another agent and how to
+run the tests are in [references/internals.md](references/internals.md). Read it
+when you change the program or a search behaves strangely. If a result looks
+stale, `recall --rebuild` rebuilds the caches and the index (5 to 8 min).
 
-Every number in this section was measured on one developer machine in July 2026,
-against a heavily-used history. Yours will differ in size; the shape of the
-problem will not.
+Known limits: outside Claude, injected text can show as the user's words; a
+snippet has 200 characters; a session's date is the file's, not the message's;
+the query does not fold accents; the current session shows in the results; a
+Codex subagent or guardian review shows as one more session with its
+conversation's id.
 
-There, Cursor's store was 14 GB — its message rows alone 3.7 GB of JSON wrapping
-just 60 MB of conversation text — and Claude's was 701 MB of JSONL wrapping
-115 MB. Reading all of it on every query cost ~31s, and no micro-optimisation
-touches that: a bare `SUM(length(value))` over Cursor's rows already took 23s, so
-the cost is reading bytes, not matching them.
+## Design rationale
 
-So `recall` mirrors the extracted text into `~/.cache/recall/<source>.db` (~320 MB)
-and re-syncs the difference on every run — Cursor by diffing message keys against
-the primary-key index, which never touches the values; Claude by skipping any
-session file whose mtime and size are unchanged. A query then scans megabytes.
+recall started as a search box: one regex across every agent's history, newest
+first. That is the right tool for a lookup, and it stays the default. It failed
+on the question a user asks most when they say "recall": *what did I complain
+about, what did we decide, why is this like this*. There an agent reads three
+snippets, takes tool output and injected rule files for the user's voice, dates a
+month-old message as today, and answers with the confidence of someone who read
+everything.
 
-### When does the sync run?
-
-Inside every search, as its first step. There is no daemon, no cron, no "every N
-minutes" — `search()` calls `_sync()` and only then queries:
-
-```python
-def search(pattern, project):
-    cache = open_cache(NAME)
-    _sync(cache)          # bring the cache up to date with what is new
-    ...                   # then query the cache, which is now current
-```
-
-So a result is never stale. Resume a month-old session, say something, search for
-it, and it is there. The sync's cost *is* the search's cost — those 0.8–3.7s of
-Cursor are not extra work happening somewhere else.
-
-### The sync only fetches what is new
-
-It never re-reads everything. That is the whole point.
-
-**Claude** compares each session file's mtime and size against the cache. On that
-same machine, 215 of its 216 files were untouched and never opened; only the live
-session had grown, so only it was re-read. Typical cost: 0.00s.
-
-**Cursor** asks the store for the *list of message keys* — not their contents —
-and diffs it against the keys it already holds. Twelve new keys means twelve
-values fetched; the other 409,000 there were never touched. Keys that vanished
-(Cursor pruned a chat) are dropped from the cache too.
-
-Listing keys is cheap because it hits the primary-key index — like reading a
-book's table of contents instead of leafing through every page. Reading those
-409,000 message *bodies* was the expensive part; finding out *which* changed
-costs almost nothing.
-
-### The prefilter, and why alternation nearly broke it
-
-A query never regex-scans the whole cache. `like_prefilters` extracts the literal
-text each alternative *must* contain and pushes it into SQLite as a `LIKE`, so
-`statusline` reads 55 rows instead of 37,996 — 0.12s against 0.20s.
-
-The rule is that the literal must be **required**. One branch of `a|b` is not:
-filtering by `statusline` alone silently dropped the 700 rows that matched only
-`jq`. So every branch contributes its own literal and they are ORed together,
-which is required as a set. A branch with no guaranteed literal (`deploy|\d+`)
-disables the filter for the whole query, since no row may be rejected on its
-behalf. `(foo|bar)deploy` is unaffected: the group is masked out and `deploy`
-is genuinely required.
-
-Adapters get this from `like_clause(column, query)`, which returns the
-`AND (col LIKE ? OR col LIKE ?)` fragment and its params, or `("", [])` to mean
-scan everything.
-
-### The one assumption
-
-Claude's skip rests on this: a session file whose mtime **and** size are unchanged
-has not changed. Appending a message moves both, so it holds — but a tool that
-rewrote a file while preserving both would go unseen. `--rebuild` is the escape
-hatch. `test_an_untouched_file_is_not_re_read` pins this behaviour down on purpose.
-
-```bash
-python ~/.claude/skills/recall/scripts/recall.py --rebuild   # drop and rebuild
-```
-
-Bump `SCHEMA_VERSION` in `scripts/adapters/cache.py` when a cached table changes;
-the cache rebuilds itself rather than serving rows in the old layout.
-
-Codex, OpenCode and Gemini are read directly — they answer in under half a second
-and a cache would only add moving parts.
-
-## Adding another agent
-
-Write `scripts/adapters/<name>.py` exposing `NAME`, `search(pattern, project)`
-returning `list[Session]`, and `count()`. Add it to `REGISTRY` in
-`scripts/adapters/__init__.py`. Nothing else changes. Build the SQL filter with
-`like_clause` rather than a hand-rolled `LIKE`, or alternation will lose rows.
-
-If its sessions are addressable by id, also expose `by_id(session_id)` returning
-a `Session` with `path` set, and `transcript(session)` yielding `(role, text)`.
-`--session` picks up any adapter that has them and ignores the rest.
-
-## Tests
-
-```bash
-cd ~/.claude/skills/recall/scripts && python3 -m unittest discover -s tests -t .
-```
+So the steps of an investigation live in this file, after the choice of mode. A
+separate playbook was tried first, and agents skipped it. The list shows three
+matches per session, so that the choice of what to open rests on more than one
+line.

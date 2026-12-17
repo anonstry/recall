@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# recall: run the Rust program, building it first when it is missing or older
+# than its sources. Works through the ~/.claude/skills/recall symlink and from
+# any folder. Build output goes to ~/.cache/recall/target, never into the skill.
+set -euo pipefail
+
+skill="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+target="$HOME/.cache/recall/target"
+binary="$target/release/recall"
+install_cargo="install Rust's cargo (on Arch: sudo pacman -S rust; elsewhere: https://rustup.rs), then run recall again"
+
+# Bash's own -nt, so that no outside tool can answer "fresh" by failing.
+sources_are_newer() {
+    shopt -s globstar nullglob
+    local file
+    for file in "$skill"/src/**/* "$skill/Cargo.toml" "$skill/Cargo.lock"; do
+        [[ "$file" -nt "$binary" ]] && return 0
+    done
+    return 1
+}
+
+if [[ ! -x "$binary" ]] || sources_are_newer; then
+    if ! command -v cargo >/dev/null 2>&1; then
+        echo "recall: cargo is not installed, so the program cannot be built. To fix it, $install_cargo." >&2
+        exit 127
+    fi
+    if [[ ! -x "$binary" ]]; then
+        echo "recall: building the Rust program; the first build takes about a minute." >&2
+    fi
+    if ! CARGO_TARGET_DIR="$target" cargo build --release --quiet --manifest-path "$skill/Cargo.toml" >&2; then
+        echo "recall: the build failed; the reason is above." >&2
+        exit 1
+    fi
+    # Cargo leaves the binary alone when nothing it compiles changed; the stamp
+    # keeps that from looking stale on every run.
+    touch "$binary"
+fi
+
+exec "$binary" "$@"

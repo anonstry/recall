@@ -1,101 +1,76 @@
 # recall
 
 Full-text search across the conversation history of every coding agent on one
-machine — **Claude Code, Cursor, OpenCode, Codex and Gemini CLI** — in a single
-query, merged into one timeline and labelled with the agent each hit came from.
+machine, in a single query: **Claude Code, Codex, Cursor, OpenCode, Gemini CLI,
+Grok, Grok Bot, prime-agent and OpenBot**. The hits come back as one timeline,
+each labelled with its agent and with who said it.
 
-It started as three separate search scripts, one per agent. Keeping them in step
-was the problem: each had its own flags, its own output, and a question like
-"where did we decide this?" meant running all of them and merging the answers by
-hand. `recall` is those scripts collapsed into one, with a shared cache so the
-merged search is faster than any single one of them used to be.
+It is a [Claude Code skill](https://docs.claude.com/en/docs/claude-code/skills)
+and a plain command line. `SKILL.md` teaches an agent to investigate with it:
+which mode to choose, what a hit really is, how to cross the history with git.
 
 ```
-$ recall.py "nginx 401"
+$ recall "deploy.{0,40}staging"
 
-🔍 7 matches in 3 sessions · claude 2 · codex 1
+3 matches in 1 sessions · claude 1
 
-═══ 2026-07-09 07:27 · claude ═══
-Project: myproject
-Resume:  claude --resume 1b4e28ba-2fa1-11d2-883f-0016d3cca427
-
-  👤 ...the nginx 401 again, only on the upload route...
+2026-10-10 18:08 · claude · harbor · 1b4e28ba-2fa1-41d2-883f-0016d3cca427 · 3 matches (1 user, 1 assistant, 1 command)
+  command · 2026-10-06 16:37 · make deploy TARGET=staging
+  assistant · 2026-10-06 16:38 · The deploy to staging finished.
+  user · 2026-10-06 16:39 · does the deploy to staging run the migrations too?
 ```
 
 ## Install
-
-It is a [Claude Code skill](https://docs.claude.com/en/docs/claude-code/skills),
-so the natural home is the skills directory:
 
 ```bash
 git clone https://github.com/anonstry/recall ~/.claude/skills/recall
 ```
 
-Nothing to build and no dependencies — Python 3.10+ and its standard library.
-The script is also a plain CLI, so it works from any other agent, or from a
-shell, if you clone it somewhere else and adjust the path.
+recall is a Rust program. The `recall` launcher builds it on the first run, in
+about a minute, and needs `cargo` ([rustup.rs](https://rustup.rs)). The build and
+the caches go to `~/.cache/recall`, never into the skill folder.
+
+Before August 2026 recall was a Python script. `scripts/recall.py` still works: it
+runs the new program with the same arguments.
 
 ## Use
 
 ```bash
-python ~/.claude/skills/recall/scripts/recall.py "search term"
-python ~/.claude/skills/recall/scripts/recall.py "erro 403|timeout" --from claude,codex
-python ~/.claude/skills/recall/scripts/recall.py "query" --project myproject
-python ~/.claude/skills/recall/scripts/recall.py --sources
+~/.claude/skills/recall/recall "search term"
+~/.claude/skills/recall/recall "error 403|timeout" --from claude,codex
+~/.claude/skills/recall/recall "query" --project harbor --role user,assistant
+~/.claude/skills/recall/recall "query" --count           # sessions per month and source
+~/.claude/skills/recall/recall --session <id> "query"    # search inside one session
+~/.claude/skills/recall/recall --sources                 # what history exists
 ```
 
-The query is a case-insensitive regex in every source, alternation included.
-`SKILL.md` is the full documentation — how the cache works, how to query well,
-and how to add another agent.
+The query is a case-insensitive regex in every source. `--help` lists every
+option.
 
-## Opening one session by its id
+## Good to know
 
-```bash
-python ~/.claude/skills/recall/scripts/recall.py --session <uuid>
-```
+- A search reads OpenCode only when `--from opencode` names it.
+- The OpenCode and OpenBot sessions of DeepSeek and Venice models are hidden,
+  unless the run has `--include-hidden-models`. The list is in
+  `src/hidden_models.rs`.
+- Gemini CLI and Grok Bot keep only a part of a conversation on disk. What each
+  source covers: [references/sources.md](references/sources.md).
+- Everything is read locally and read-only. recall sends nothing anywhere, and
+  nothing runs in the background.
 
-Do not search for the id: a session's id is never written inside its own
-transcript, so the search finds whichever *other* session happened to print it.
-`--session` looks the file up by name instead. Claude Code and Codex keep one
-addressable file per session and answer this; the others are skipped.
+How the cache and the index work, how to add an agent, and how to run the tests:
+[references/internals.md](references/internals.md).
 
-### Getting the id in front of you
+## Similar tools
 
-Claude Code does not display its session id. It does pass it to the statusline
-command as JSON, so two lines put it on screen:
-
-```bash
-session_id=$(jq -r '.session_id // empty')
-[ -n "$session_id" ] && printf 'recall session: %s\n' "$session_id"
-```
-
-Point `settings.json` at whatever script holds that:
-
-```json
-{ "statusLine": { "type": "command", "command": "~/.claude/statusline.sh" } }
-```
-
-## What each source gives you
-
-| Source | Read from | Coverage |
-|---|---|---|
-| `claude` | `~/.claude/projects/**/*.jsonl` | full |
-| `cursor` | `~/.config/Cursor/User/globalStorage/state.vscdb` | full (no resume command exists; the chat id is printed) |
-| `opencode` | `~/.local/share/opencode/opencode.db` | full |
-| `codex` | `~/.codex/sessions/**/rollout-*.jsonl` | full |
-| `gemini` | `~/.gemini/tmp/<sha256 of project>/` | partial — Gemini logs your prompts but not the model's replies, unless you ran `/chat save` |
-
-A source with no history is skipped silently. A source that fails — locked DB,
-changed schema — prints one warning and the others still answer.
-
-Everything is read locally and read-only. Nothing is uploaded anywhere, and the
-cache in `~/.cache/recall/` never leaves the machine.
-
-## Tests
-
-```bash
-cd scripts && python3 -m unittest discover -s tests -t .
-```
+- [ai-memory](https://github.com/akitaonrails/ai-memory) and
+  [claude-mem](https://github.com/thedotmack/claude-mem) write a memory while the
+  session runs. recall writes nothing and reads the raw transcripts afterwards.
+- [episodic-memory](https://github.com/obra/episodic-memory) searches past
+  conversations by meaning; recall searches by regex.
+- [search-sessions](https://github.com/sinzin91/search-sessions) and
+  [cc-search](https://github.com/softagram/cc-search) search Claude Code's
+  transcripts.
 
 ## Licence
 

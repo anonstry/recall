@@ -1,0 +1,37 @@
+[package]
+name = "recall"
+version = "0.1.0"
+edition = "2024"
+description = "Search the conversation histories of coding agents with a regex."
+publish = false
+
+[[bin]]
+name = "recall"
+path = "src/main.rs"
+
+[lib]
+name = "recall"
+path = "src/lib.rs"
+
+[dependencies]
+# The bundled SQLite carries FTS5 and its trigram tokenizer, whatever the system has.
+rusqlite = { version = "0.43", features = ["bundled"] }
+regex = "1.13"
+# The case folding of `regex`, to ask which letters the regex takes as one.
+regex-syntax = "0.8"
+# Lookaround and backreferences, which `regex` does not have.
+fancy-regex = "0.20"
+serde_json = "1.0"
+# Codex compresses finished sessions with zstd; a pure-Rust decoder needs no C toolchain.
+ruzstd = "0.9"
+# Gemini names a project folder by the SHA-256 of its path.
+sha2 = "0.11"
+# Local time, as Python's datetime gives it.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
